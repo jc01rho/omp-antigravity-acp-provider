@@ -61,6 +61,9 @@ export class AccountStore {
 	private readonly configPath: string;
 	private readonly now: () => number;
 	private readonly deletedIds = new Set<string>();
+	private baseSnapshot: AccountStoreConfig & { accounts: AccountRecord[] } | undefined;
+
+	private captureBase(): void { this.baseSnapshot = this.parsed(); }
 	private readonly legacyGeminiHome: string;
 	private readonly legacyEnv: NodeJS.ProcessEnv;
 
@@ -286,22 +289,27 @@ export class AccountStore {
 	}
 
 	private saveLocked(config: AccountStoreConfig & { accounts: AccountRecord[] }): void {
+		this.captureBase();
 		const target = this.configPath;
 		const fresh = this.parsed();
+		const base = this.baseSnapshot ?? fresh;
+		const baseById = new Map(base.accounts.map(a => [a.id, a] as const));
 		const freshById = new Map(fresh.accounts.map(a => [a.id, a] as const));
 		const intendedById = new Map(config.accounts.map(a => [a.id, a] as const));
-		const changedIds = new Set<string>();
-		for (const a of config.accounts) {
-			const f = freshById.get(a.id);
-			if (!f || JSON.stringify(f) !== JSON.stringify(a)) changedIds.add(a.id);
-		}
 		const mergedAccounts: AccountRecord[] = [];
 		for (const f of fresh.accounts) {
-			if (this.deletedIds.has(f.id) && !intendedById.has(f.id)) continue;
-			mergedAccounts.push(changedIds.has(f.id) ? (intendedById.get(f.id) ?? f) : f);
+			const intended = intendedById.get(f.id);
+			const baseRec = baseById.get(f.id);
+			if (this.deletedIds.has(f.id) && !intended) continue;
+			if (intended && JSON.stringify(intended) !== JSON.stringify(baseRec)) {
+				mergedAccounts.push(intended);
+			} else {
+				mergedAccounts.push(f);
+			}
 		}
 		for (const a of config.accounts) {
-			if (!freshById.has(a.id) && !this.deletedIds.has(a.id)) mergedAccounts.push(a);
+			if (!freshById.has(a.id) && !baseById.has(a.id) && !this.deletedIds.has(a.id)) mergedAccounts.push(a);
+			else if (!freshById.has(a.id) && baseById.has(a.id) && !this.deletedIds.has(a.id)) mergedAccounts.push(a);
 		}
 		const selector = config.selector !== undefined && config.selector !== fresh.selector ? fresh.selector : (config.selector ?? fresh.selector);
 		const cooldownMs = config.cooldownMs !== undefined && config.cooldownMs !== fresh.cooldownMs ? fresh.cooldownMs : (config.cooldownMs ?? fresh.cooldownMs);
