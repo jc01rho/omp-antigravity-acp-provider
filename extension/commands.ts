@@ -2,6 +2,7 @@ import { describeCredentialStorage } from "./runtime.mjs";
 import { saveAdapterPermissionMode, updateAdapterConfig, type AdapterPermissionMode } from "./adapter-config.ts";
 import { antigravityAccountEmail, authReady, formatLogoutSummary, inspectAcpAuth, keychain, ompCredentialSummary, type CommandAuthCoordinator, type OmpCommandContext } from "./auth-sync.ts";
 import { AccountStore, normalizeAccountId } from "./account-store.ts";
+import fs from "node:fs";
 import { ensureAccountHome, inspectStoreAccount } from "./account-env.ts";
 import { clearAntigravityCredentials, clearAntigravityLogoutMarker } from "./runtime/acp/antigravity.ts";
 import { parseNativeToolMode, type NativeToolMode } from "./tool-routing.ts";
@@ -448,7 +449,6 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
       if (parts.length > 2) throw new Error("Usage: /antigravity-acp login|add [account-id]");
       const requestedId = value ? normalizeAccountId(value) : undefined;
       if (value && !requestedId) throw new Error("Usage: /antigravity-acp login|add [account-id]");
-      if (command === "login" && value) throw new Error("Usage: /antigravity-acp login");
       const previousAccountId = deps.getCurrentAccount?.();
       await deps.prepareRuntime();
       const store = deps.accountStore;
@@ -489,6 +489,7 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
         deps.auth.cancelFreshGoogleLogin(loginAttempt);
         if (store && pendingAccountId) {
           try { store.remove(pendingAccountId); } catch {}
+          try { fs.rmSync(store.homeOf(pendingAccountId), { recursive: true, force: true }); } catch {}
           deps.setCurrentAccount?.(previousAccountId);
         }
         throw error;

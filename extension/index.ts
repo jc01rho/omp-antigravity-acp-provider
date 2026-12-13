@@ -755,6 +755,9 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
     clearCredentials: () => {
       for (const a of accountStore.list()) clearAntigravityCredentials(accountStore.homeOf(a.id) + "/antigravity-acp");
       clearAntigravityCredentials();
+      for (const a of accountStore.list()) accountStore.remove(a.id);
+      currentAccountId = undefined;
+      for (const b of runtimes.values()) b.runtime.setCurrentAccount(undefined);
     },
     closeAllRuntimes: closePool,
     stopSharedDaemons: async () => { await stopSharedDaemons(stateDir); },

@@ -270,9 +270,9 @@ export class AccountStore {
 			};
 			fs.writeFileSync(temporary, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
 			fs.renameSync(temporary, target);
-		} catch {
+		} catch (error) {
 			try { fs.rmSync(temporary, { force: true }); } catch {}
-			throw new Error("Failed to persist the Antigravity account registry");
+			throw new Error("Failed to persist the Antigravity account registry", { cause: error });
 		}
 	}
 
