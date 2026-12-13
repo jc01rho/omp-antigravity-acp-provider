@@ -63,7 +63,6 @@ export class AccountStore {
 	private readonly deletedIds = new Set<string>();
 	private baseSnapshot: AccountStoreConfig & { accounts: AccountRecord[] } | undefined;
 
-	private captureBase(): void { this.baseSnapshot = this.parsed(); }
 	private readonly legacyGeminiHome: string;
 	private readonly legacyEnv: NodeJS.ProcessEnv;
 
@@ -85,6 +84,11 @@ export class AccountStore {
 	}
 
 	parsed(): AccountStoreConfig & { accounts: AccountRecord[] } {
+		this.baseSnapshot = this.readParsedFresh();
+		return this.baseSnapshot;
+	}
+
+	private readParsedFresh(): AccountStoreConfig & { accounts: AccountRecord[] } {
 		let accounts: AccountRecord[] = [];
 		let selector: AccountSelectorStrategy | undefined;
 		let cooldownMs: number | undefined;
@@ -289,7 +293,6 @@ export class AccountStore {
 	}
 
 	private saveLocked(config: AccountStoreConfig & { accounts: AccountRecord[] }): void {
-		this.captureBase();
 		const target = this.configPath;
 		const fresh = this.parsed();
 		const base = this.baseSnapshot ?? fresh;

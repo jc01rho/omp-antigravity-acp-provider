@@ -777,7 +777,7 @@ export class AntigravityRuntime {
 		return writer;
 	}
 
-	async discoverModels(apiKey: string | undefined, signal?: AbortSignal, accountId?: string): Promise<AcpModelInfo[]> {
+	async discoverModels(apiKey: string | undefined, signal?: AbortSignal, accountId?: string, tried?: ReadonlySet<string>): Promise<AcpModelInfo[]> {
 		this.assertActive();
 		const epoch = this.bindingEpoch;
 		if (signal?.aborted) throw abortError();
@@ -786,7 +786,7 @@ export class AntigravityRuntime {
 		this.assertEpoch(epoch);
 		const connection = this.createConnection({
 			cwd: process.cwd(),
-			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest(accountId)),
+			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest(accountId, tried)),
 			sharedDaemonCredential: sharedDaemonCredentialFingerprint(apiKey),
 		});
 		try {
@@ -912,6 +912,7 @@ export class AntigravityRuntime {
 		onProgress?: (message: string) => void,
 		manualInteraction?: ManualGoogleLoginInteraction,
 		accountId?: string,
+		tried?: ReadonlySet<string>,
 	): Promise<void> {
 		this.assertActive();
 		const epoch = this.bindingEpoch;
@@ -919,7 +920,7 @@ export class AntigravityRuntime {
 		this.assertEpoch(epoch);
 		const useManualOAuth = manualInteraction !== undefined && shouldUseHeadlessOAuth();
 		const relay = useManualOAuth ? new HeadlessOAuthRelay() : undefined;
-		const geminiHome = this.accountGeminiHomeFor(this.selectAccountForRequest(accountId));
+		const geminiHome = this.accountGeminiHomeFor(this.selectAccountForRequest(accountId, tried));
 		const loginEnv = relay ? { ...process.env, ...relay.env, ...(geminiHome ? { GEMINI_HOME: geminiHome } : {}) } : (geminiHome ? { ...process.env, GEMINI_HOME: geminiHome } : undefined);
 		const connection = this.createConnection({
 			cwd: process.cwd(),
@@ -983,6 +984,7 @@ export class AntigravityRuntime {
 		signal?: AbortSignal,
 		onProgress?: (message: string) => void,
 		accountId?: string,
+		tried?: ReadonlySet<string>,
 	): Promise<void> {
 		this.assertActive();
 		const epoch = this.bindingEpoch;
@@ -990,7 +992,7 @@ export class AntigravityRuntime {
 		this.assertEpoch(epoch);
 		const connection = this.createConnection({
 			cwd: process.cwd(),
-			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest(accountId)),
+			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest(accountId, tried)),
 			sharedDaemonCredential: sharedDaemonCredentialFingerprint(apiKey),
 		});
 		try {
