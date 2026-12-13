@@ -503,6 +503,13 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
     if (command === "logout") {
       const store = deps.accountStore;
       if (!value && store && store.list().length > 1) throw new Error("Usage: /antigravity-acp logout [account-id] (multiple accounts registered)");
+      const implicitTarget = !value && store && store.list().length === 1 ? store.list()[0] : undefined;
+      if (implicitTarget && store) {
+        clearAntigravityCredentials(store.homeOf(implicitTarget.id) + "/antigravity-acp");
+        try { clearAntigravityLogoutMarker(store.homeOf(implicitTarget.id) + "/antigravity-acp"); } catch {}
+        store.remove(implicitTarget.id);
+        if (deps.getCurrentAccount?.() === implicitTarget.id) deps.setCurrentAccount?.(undefined);
+      }
       const targetId = value ? normalizeAccountId(value) : undefined;
       if (value && (!targetId || !store?.get(targetId))) throw new Error("Usage: /antigravity-acp logout [account-id] (unknown account: " + (value ?? "") + ")");
       if (store && targetId) {

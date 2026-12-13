@@ -277,11 +277,18 @@ export class AccountStore {
 	}
 
 	private preserveConfig(): Record<string, unknown> {
+		let raw: string;
 		try {
-			const parsed = JSON.parse(fs.readFileSync(this.configPath, "utf8")) as Record<string, unknown>;
-			return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { ...parsed } : {};
+			raw = fs.readFileSync(this.configPath, "utf8");
 		} catch {
 			return {};
+		}
+		try {
+			const parsed = JSON.parse(raw) as Record<string, unknown>;
+			return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { ...parsed } : {};
+		} catch (error) {
+			try { fs.copyFileSync(this.configPath, this.configPath + ".corrupt-backup"); } catch {}
+			throw new Error("Antigravity account registry config is corrupt; refusing to overwrite it", { cause: error });
 		}
 	}
 }

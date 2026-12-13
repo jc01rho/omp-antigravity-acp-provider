@@ -659,7 +659,10 @@ export class AntigravityRuntime {
 		if (explicit) return explicit;
 		if (this.currentAccountId && this.accountStore && !this.accountStore.isCoolingDown(this.currentAccountId)) return this.currentAccountId;
 		const next = this.accountStore?.selectAccount([...this.accountRotationTried].filter(id => this.accountStore?.isCoolingDown(id)));
-		if (next) this.currentAccountId = next;
+		if (next) { this.currentAccountId = next; return next; }
+		if (this.accountStore && this.accountStore.list().length > 0) {
+			throw new AntigravityAcpError("quota", "Antigravity quota exhausted on every account");
+		}
 		return this.currentAccountId;
 	}
 
@@ -749,7 +752,7 @@ export class AntigravityRuntime {
 								else await this.runQueued(model, resolvedContext, this.rotationOptions(options), writer);
 								return;
 							} catch (e) {
-								if (e instanceof AntigravityAcpError && e.code === "quota" && this.tryRotateAccount(options)) continue;
+								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options)) continue;
 								throw e;
 							}
 						}
@@ -758,7 +761,7 @@ export class AntigravityRuntime {
 					void attemptReplay().catch((retryError: unknown) => writer.fail(retryError, options.signal?.aborted === true || isAbort(retryError)));
 					return;
 				}
-				if (error instanceof AntigravityAcpError && error.code === "quota" && this.tryRotateAccount(options)) {
+				if (error instanceof AntigravityAcpError && error.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options)) {
 					void (async () => {
 						for (let attempt = 0; attempt < (this.accountStore?.list().length ?? 1) + 1; attempt++) {
 							try {
@@ -766,7 +769,7 @@ export class AntigravityRuntime {
 								else await this.runQueued(model, resolvedContext, this.rotationOptions(options), writer);
 								return;
 							} catch (e) {
-								if (e instanceof AntigravityAcpError && e.code === "quota" && this.tryRotateAccount(options)) continue;
+								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options)) continue;
 								throw e;
 							}
 						}
@@ -2276,7 +2279,7 @@ export class AntigravityRuntime {
 		writer: PiEventWriter,
 		tools: NonNullable<Context["tools"]>,
 		instructions: BindingInstructions,
-		{ apiKey, signal, ompSessionContinuity }: OmpStreamOptions,
+		{ apiKey, signal, ompSessionContinuity, accountId }: OmpStreamOptions,
 	): Promise<Binding> {
 		const cwd = process.cwd();
 		let binding: Binding | undefined;
@@ -2290,6 +2293,7 @@ export class AntigravityRuntime {
 		let releaseLease: (() => Promise<void>) | undefined;
 		const connection = this.createConnection({
 			cwd,
+			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest(accountId)),
 			sharedDaemonCredential: sharedDaemonCredentialFingerprint(apiKey),
 			handlers: {
 				onUpdate: (notification) => this.consumeUpdate(binding, notification),
