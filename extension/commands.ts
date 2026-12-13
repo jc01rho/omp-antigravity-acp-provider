@@ -46,6 +46,7 @@ export interface RuntimeBundleView {
     snapshot: () => Promise<RuntimeSnapshotView>;
     setPermissionMode: (mode: PermissionMode) => Promise<void>;
     logout: (options?: { clearSharedState?: boolean }) => Promise<void>;
+    setCurrentAccount?: (accountId: string | undefined) => void;
     close: () => Promise<void>;
     getPermission: (requestId: string) => { id: string; title: string; options: Array<{ id?: string; label: string }> } | undefined;
   };
@@ -463,6 +464,7 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
         // Direct Antigravity Google login through the command UI. OMP's /login
         // runs the same flow and additionally stores the provider marker.
         const lease = deps.acquireRuntimeForSession ? deps.acquireRuntimeForSession() : { value: deps.getRuntimeForSession(), release: () => {} };
+        if (pendingAccountId) lease.value.runtime.setCurrentAccount?.(pendingAccountId);
         try {
           await lease.value.provider.auth.oauth.login({
             signal: undefined,
