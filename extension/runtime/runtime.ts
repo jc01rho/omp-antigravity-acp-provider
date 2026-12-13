@@ -59,6 +59,7 @@ import {
 	type AntigravityAuthHealth,
 } from "./acp/antigravity.ts";
 import { AntigravityAcpConnection, type AntigravityConnectionOptions } from "./acp/connection.ts";
+import { AccountStore } from "../account-store.ts";
 import { abortError, AntigravityAcpError, errorMessage } from "./acp/errors.ts";
 import { parseUsageQuota, quotaExhaustion, type AntigravityQuotaSnapshot } from "../usage-accounting.ts";
 import { AcpSessionStore } from "../session-store.ts";
@@ -128,6 +129,7 @@ export interface OmpStreamOptions extends Omit<SimpleStreamOptions, "reasoning">
 	parentSessionId?: string;
 	/** OMP prompt cache key; carried through unchanged. */
 	promptCacheKey?: string;
+	accountId?: string;
 	/** Lifecycle operations for this request's owning provider state. */
 	ompSessionContinuity?: OmpSessionContinuity;
 }
@@ -635,6 +637,45 @@ export class AntigravityRuntime {
 	private modeChanges = Promise.resolve();
 
 	private readonly connectionFactory: AntigravityConnectionFactory;
+	private accountStore: AccountStore | undefined;
+	private currentAccountId: string | undefined;
+	private readonly accountRotationTried = new Set<string>();
+
+	setAccountStore(store: AccountStore | undefined): void { this.accountStore = store; }
+
+	getAccountStore(): AccountStore | undefined { return this.accountStore; }
+
+	currentAccount(): string | undefined { return this.currentAccountId; }
+
+	private selectAccountForRequest(explicit?: string): string | undefined {
+		if (explicit) return explicit;
+		if (this.currentAccountId && this.accountStore && !this.accountStore.isCoolingDown(this.currentAccountId)) return this.currentAccountId;
+		const next = this.accountStore?.selectAccount([...this.accountRotationTried].filter(id => this.accountStore?.isCoolingDown(id)));
+		if (next) this.currentAccountId = next;
+		return this.currentAccountId;
+	}
+
+	private tryRotateAccount(options: OmpStreamOptions): boolean {
+		if (!this.accountStore || !this.currentAccountId) return false;
+		this.accountStore.markQuotaExhausted(this.currentAccountId);
+		this.accountRotationTried.add(this.currentAccountId);
+		const next = this.accountStore.selectAccount([...this.accountRotationTried]);
+		if (!next) return false;
+		this.currentAccountId = next;
+		this.accountStore.markUsed(next);
+		const geminiHome = this.accountGeminiHomeFor(next);
+		if (geminiHome) options.accountId = next;
+		return true;
+	}
+
+	private rotationOptions(options: OmpStreamOptions): OmpStreamOptions {
+		return { ...options, accountId: this.currentAccountId };
+	}
+
+	private accountGeminiHomeFor(accountId: string | undefined): string | undefined {
+		if (!accountId || !this.accountStore) return undefined;
+		return accountId === "primary" ? this.accountStore.primaryHome() : this.accountStore.homeOf(accountId);
+	}
 	private readonly ensureAgent: boolean;
 	private readonly sessionStore: AcpSessionStore | undefined;
 	private readonly metrics = new RuntimeMetrics();
@@ -679,7 +720,8 @@ export class AntigravityRuntime {
 			};
 			// The fingerprint hint depends on the routed instruction channel, so
 			// each run path sets it once the binding's routing is known.
-			const route = resolveSessionRoute(options.sessionId, options.parentSessionId);
+			if (options.accountId) this.currentAccountId = options.accountId;
+		const route = resolveSessionRoute(options.sessionId, options.parentSessionId);
 			const dispatch = route.kind === "shadow"
 				? this.runShadow(route, model, resolvedContext, options, writer)
 				: this.runQueued(model, resolvedContext, options, writer);
@@ -689,7 +731,14 @@ export class AntigravityRuntime {
 						? this.runShadow(route, model, resolvedContext, options, writer)
 						: this.runQueued(model, resolvedContext, options, writer);
 					void replay.catch((retryError: unknown) => {
-						writer.fail(retryError, options.signal?.aborted === true || isAbort(retryError));
+						if (retryError instanceof AntigravityAcpError && retryError.code === "quota" && this.tryRotateAccount(options)) {
+							const replay2 = route.kind === "shadow"
+								? this.runShadow(route, model, resolvedContext, this.rotationOptions(options), writer)
+								: this.runQueued(model, resolvedContext, this.rotationOptions(options), writer);
+							void replay2.catch((e2: unknown) => writer.fail(e2, options.signal?.aborted === true || isAbort(e2)));
+						} else {
+							writer.fail(retryError, options.signal?.aborted === true || isAbort(retryError));
+						}
 					});
 					return;
 				}
@@ -710,6 +759,7 @@ export class AntigravityRuntime {
 		this.assertEpoch(epoch);
 		const connection = this.createConnection({
 			cwd: process.cwd(),
+			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest()),
 			sharedDaemonCredential: sharedDaemonCredentialFingerprint(apiKey),
 		});
 		try {
@@ -841,9 +891,12 @@ export class AntigravityRuntime {
 		this.assertEpoch(epoch);
 		const useManualOAuth = manualInteraction !== undefined && shouldUseHeadlessOAuth();
 		const relay = useManualOAuth ? new HeadlessOAuthRelay() : undefined;
+		const geminiHome = this.accountGeminiHomeFor(this.selectAccountForRequest());
+		const loginEnv = geminiHome ? { ...(relay?.env ?? {}), GEMINI_HOME: geminiHome } : relay?.env;
 		const connection = this.createConnection({
 			cwd: process.cwd(),
-			...(relay ? { env: relay.env } : {}),
+			...(geminiHome ? { accountGeminiHome: geminiHome } : {}),
+			...(loginEnv ? { env: loginEnv } : {}),
 		});
 		try {
 			const initialize = await connection.initialize(signal);
@@ -908,6 +961,7 @@ export class AntigravityRuntime {
 		this.assertEpoch(epoch);
 		const connection = this.createConnection({
 			cwd: process.cwd(),
+			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest()),
 			sharedDaemonCredential: sharedDaemonCredentialFingerprint(apiKey),
 		});
 		try {

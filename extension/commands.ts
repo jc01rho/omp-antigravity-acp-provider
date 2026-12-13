@@ -1,6 +1,9 @@
 import { describeCredentialStorage } from "./runtime.mjs";
 import { saveAdapterPermissionMode, updateAdapterConfig, type AdapterPermissionMode } from "./adapter-config.ts";
 import { antigravityAccountEmail, authReady, formatLogoutSummary, inspectAcpAuth, keychain, ompCredentialSummary, type CommandAuthCoordinator, type OmpCommandContext } from "./auth-sync.ts";
+import { AccountStore, normalizeAccountId } from "./account-store.ts";
+import { ensureAccountHome, inspectStoreAccount } from "./account-env.ts";
+import { clearAntigravityCredentials, clearAntigravityLogoutMarker } from "./runtime/acp/antigravity.ts";
 import { parseNativeToolMode, type NativeToolMode } from "./tool-routing.ts";
 import { saveToolPolicy, type ToolPolicy } from "./tool-policy.ts";
 import { DEFAULT_MAX_COLD_HISTORY_SEED_STEPS, DEFAULT_USAGE_MODE, updateContextSettings, resolveContextOptions, resolveEffectiveMaxColdSeedSteps, saveContextSettings, type ContextSettings } from "./context-settings.ts";
@@ -95,6 +98,10 @@ export interface CommandControllerDeps {
   closeAllRuntimes: () => Promise<void>;
   isSharedDaemonEnabled?: () => boolean;
   inspectSharedDaemons?: () => Promise<SharedDaemonStatus[]>;
+  accountStore?: AccountStore;
+  setCurrentAccount?: (accountId: string | undefined) => void;
+  getCurrentAccount?: () => string | undefined;
+  loginAccount?: (accountId: string) => Promise<void>;
   onModelsUpdated: (models: ConfiguredCatalogModel[]) => void;
 }
 
@@ -437,9 +444,18 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
       return;
     }
 
-    if (command === "login") {
+    if (command === "login" || command === "add") {
+      if (parts.length > 2) throw new Error("Usage: /antigravity-acp login|add [account-id]");
+      const requestedId = value ? normalizeAccountId(value) : undefined;
+      if (value && !requestedId) throw new Error("Usage: /antigravity-acp login|add [account-id]");
       if (value) throw new Error("Usage: /antigravity-acp login");
       await deps.prepareRuntime();
+      const store = deps.accountStore;
+      const pendingAccountId = requestedId ?? (parts.length === 2 || command === "add" ? "account-" + Date.now().toString(36) : undefined);
+      if (store && pendingAccountId) {
+        ensureAccountHome(store, pendingAccountId);
+        deps.setCurrentAccount?.(pendingAccountId);
+      }
       const loginAttempt = await deps.auth.beginFreshGoogleLogin();
       // Direct Antigravity Google login through the command UI. OMP's /login
       // runs the same flow and additionally stores the provider marker.
@@ -463,6 +479,11 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
           lease.release();
         }
         deps.auth.noteLoginSucceeded(loginAttempt);
+        if (store && pendingAccountId) {
+          const home = store.homeOf(pendingAccountId);
+          const registered = store.registerFromHome(home, pendingAccountId);
+          if (registered) deps.setCurrentAccount?.(registered.id);
+        }
       } catch (error) {
         deps.auth.cancelFreshGoogleLogin(loginAttempt);
         throw error;
@@ -474,10 +495,55 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
     }
 
     if (command === "logout") {
-      if (value) throw new Error("Usage: /antigravity-acp logout");
+      const store = deps.accountStore;
+      if (!value && store && store.list().length > 1) throw new Error("Usage: /antigravity-acp logout [account-id] (multiple accounts registered)");
+      const targetId = value ? normalizeAccountId(value) : undefined;
+      if (value && (!targetId || !store?.get(targetId))) throw new Error("Usage: /antigravity-acp logout [account-id] (unknown account: " + (value ?? "") + ")");
+      if (store && targetId) {
+        /* target validated above */
+        clearAntigravityCredentials(store.homeOf(targetId) + "/antigravity-acp");
+        try { clearAntigravityLogoutMarker(store.homeOf(targetId) + "/antigravity-acp"); } catch {}
+        store.remove(targetId);
+        if (deps.getCurrentAccount?.() === targetId) deps.setCurrentAccount?.(store.selectAccount());
+        ctx.ui.notify("Antigravity ACP: removed account " + targetId + ".", "info");
+        return;
+      }
       const { keychainRemoved, keyringRemoved, ompMarker } = await deps.auth.performCommandLogout(ctx);
       // Keep the confirmation terse; /antigravity-acp account shows the details.
       ctx.ui.notify(formatLogoutSummary({ keychainRemoved, keyringRemoved, ompMarker }), "info");
+      return;
+    }
+
+    if (command === "use") {
+      const store = deps.accountStore;
+      if (!store) throw new Error("Multi-account store is not available in this host");
+      if (!value) throw new Error("Usage: /antigravity-acp use <account-id>");
+      const id = normalizeAccountId(value);
+      if (!id || !store.get(id)) throw new Error("Unknown account: " + (value ?? ""));
+      deps.setCurrentAccount?.(id);
+      store.markUsed(id);
+      ctx.ui.notify("Antigravity ACP: active account is now " + id + (store.emailOf(id) ? " <" + store.emailOf(id) + ">" : "") + ".", "info");
+      return;
+    }
+
+    if (command === "accounts") {
+      const store = deps.accountStore;
+      if (!store) throw new Error("Multi-account store is not available in this host");
+      const current = deps.getCurrentAccount?.();
+      const rows = store.list().map((a) => {
+        const info = inspectStoreAccount(store, a.id);
+        const active = a.id === current ? " (active)" : "";
+        const cool = store.isCoolingDown(a.id) ? " · quota cooldown" : "";
+        return a.id + active + (info.email ? " <" + info.email + ">" : "") + " · " + info.health.status + cool;
+      });
+      const legacy = store.legacyHealth();
+      const legacyEmail = (() => { try { return undefined; } catch { return undefined; } })();
+      void legacyEmail;
+      ctx.ui.notify(section("Antigravity ACP accounts", [
+        ["Selector", store.selector() + " · cooldown " + Math.round(store.cooldownMs() / 1000) + "s"],
+        ["Primary (legacy profile)", legacy.status],
+        ...rows.map((row, i) => ["Account " + (i + 1), row] as DisplayField),
+      ]), "info");
       return;
     }
 

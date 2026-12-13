@@ -27,6 +27,7 @@ import {
   type EffectivePermissionMode,
 } from "./adapter-config.ts";
 import { SessionRuntimePool } from "./runtime-pool.ts";
+import { AccountStore } from "./account-store.ts";
 import { isCompactionSummaryRoutingId, ownerRoutingId, resolveSessionRoute } from "./runtime/routing.ts";
 import { createStructuredFingerprintMemo } from "./runtime/binding.ts";
 import { Diagnostics, instrumentRuntime } from "./diagnostics.ts";
@@ -378,6 +379,7 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
     throw new Error("Antigravity ACP is not signed in. Run /login (or /antigravity-acp login) before sending a message.");
   }
 
+  let currentAccountId: string | undefined;
   const connections = new Set<TierConnection>();
   const idleTimeoutMs = envNumber("OMP_ACP_IDLE_TIMEOUT_MS", 900_000);
   if (!Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs < 0 || idleTimeoutMs > 2_147_483_647 || (idleTimeoutMs > 0 && idleTimeoutMs < 1000)) {
@@ -674,6 +676,7 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
     if (live) return live.runtime.hasWarmServerManagedContext(id, modelId, cwd, wireMode, scope);
     return retained?.catalogModelId === modelId && retained.cwd === cwd && retained.wireMode === wireMode;
   });
+  const accountStore = new AccountStore(stateDir);
   const runtimes = new SessionRuntimePool(() => {
     const ownedConnections = new Set<TierConnection>();
     const runtime = new AntigravityRuntime((options: ConstructorParameters<typeof TierConnection>[0]) => {
@@ -699,6 +702,7 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
       return connection;
     }, currentPermissionProfile().wireMode, sessionStore);
     instrumentRuntime(runtime, diagnostics);
+    runtime.setAccountStore(accountStore);
     return {
       runtime,
       provider: createAntigravityProvider(runtime).provider,
@@ -747,7 +751,10 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
       await sessionStore.clear();
     },
     clearSessions: () => sessionStore.clear(),
-    clearCredentials: clearAntigravityCredentials,
+    clearCredentials: () => {
+      for (const a of accountStore.list()) clearAntigravityCredentials(accountStore.homeOf(a.id) + "/antigravity-acp");
+      clearAntigravityCredentials();
+    },
     closeAllRuntimes: closePool,
     stopSharedDaemons: async () => { await stopSharedDaemons(stateDir); },
     onSyncProvider: () => { for (const host of activeHosts) host.syncProviderRegistration(); },
@@ -941,6 +948,9 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
     closeAllRuntimes: closePool,
     isSharedDaemonEnabled: () => resolveSharedDaemonEnabled(adapterConfig.sharedDaemon),
     inspectSharedDaemons: () => inspectSharedDaemons(stateDir),
+    accountStore,
+    setCurrentAccount: id => { const r = runtimes.peek(undefined); void r; currentAccountId = id ?? currentAccountId; for (const b of runtimes.values()) (b.runtime as any).setAccountStore(accountStore); },
+    getCurrentAccount: () => currentAccountId,
     onModelsUpdated: models => {
       initialModels = models;
       registerAllHostProviders();
@@ -1034,7 +1044,7 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
             lifecycle.attach(ticket, lease.value);
             await runtime.setPermissionMode(currentPermissionProfile().wireMode);
             const stream = provider.streamSimple(selectRuntimeModel(original, options?.reasoning), routedContext, {
-              ...options, sessionId: routingId, ompSessionContinuity: lifecycle.continuity(ticket),
+              ...options, sessionId: routingId, accountId: currentAccountId, ompSessionContinuity: lifecycle.continuity(ticket),
             });
             for await (const event of stream) {
               const message = "message" in event ? event.message : "partial" in event ? event.partial : undefined;
