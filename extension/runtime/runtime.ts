@@ -679,6 +679,18 @@ export class AntigravityRuntime {
 		return true;
 	}
 
+	private noteQuotaExhausted(options: OmpStreamOptions): void {
+		const current = options.accountId;
+		if (!this.accountStore || !current || this.accountStore.isCoolingDown(current)) return;
+		try { this.accountStore.markQuotaExhausted(current); } catch { /* a registry write failure must not mask the quota error */ }
+	}
+
+	private hasRotationCandidate(options: OmpStreamOptions): boolean {
+		if (!this.accountStore || this.accountStore.list().length < 2) return false;
+		const current = options.accountId ?? this.currentAccountId;
+		return this.accountStore.selectAccount(current ? [current] : []) !== undefined;
+	}
+
 	private accountGeminiHomeFor(accountId: string | undefined): string | undefined {
 		if (!accountId || !this.accountStore) return undefined;
 		return accountId === "primary" ? this.accountStore.primaryHome() : this.accountStore.homeOf(accountId);
@@ -735,38 +747,29 @@ export class AntigravityRuntime {
 			const dispatch = route.kind === "shadow"
 				? this.runShadow(route, model, resolvedContext, requestOptions, writer)
 				: this.runQueued(model, resolvedContext, requestOptions, writer);
-			void dispatch.catch((error: unknown) => {
-				if (error instanceof AcpAuthReplay) {
-					const attemptReplay = async (): Promise<void> => {
-						for (let attempt = 0; attempt < (this.accountStore?.list().length ?? 1) + 1; attempt++) {
-							try {
-								if (route.kind === "shadow") await this.runShadow(route, model, resolvedContext, requestOptions, writer);
-								else await this.runQueued(model, resolvedContext, requestOptions, writer);
-								return;
-							} catch (e) {
-								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(requestOptions, rotationTried)) continue;
-								throw e;
-							}
-						}
-						throw new AntigravityAcpError("quota", "Antigravity quota exhausted on every account");
-					};
-					void attemptReplay().catch((retryError: unknown) => writer.fail(retryError, options.signal?.aborted === true || isAbort(retryError)));
-					return;
+			const replayAcrossAccounts = async (firstError: unknown): Promise<void> => {
+				let error: unknown = firstError;
+				const bound = (this.accountStore?.list().length ?? 1) + 1;
+				for (let attempt = 0; attempt < bound; attempt++) {
+					const cause = error instanceof AcpAuthReplay ? error.original : error;
+					if (isQuotaFailure(cause)) {
+						if (writer.message.content.length > 0 || !this.tryRotateAccount(requestOptions, rotationTried)) throw cause;
+					} else if (!(error instanceof AcpAuthReplay)) {
+						throw error;
+					}
+					try {
+						if (route.kind === "shadow") await this.runShadow(route, model, resolvedContext, requestOptions, writer);
+						else await this.runQueued(model, resolvedContext, requestOptions, writer);
+						return;
+					} catch (next) {
+						error = next;
+					}
 				}
-				if (error instanceof AntigravityAcpError && error.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(requestOptions, rotationTried)) {
-					void (async () => {
-						for (let attempt = 0; attempt < (this.accountStore?.list().length ?? 1) + 1; attempt++) {
-							try {
-								if (route.kind === "shadow") await this.runShadow(route, model, resolvedContext, requestOptions, writer);
-								else await this.runQueued(model, resolvedContext, requestOptions, writer);
-								return;
-							} catch (e) {
-								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(requestOptions, rotationTried)) continue;
-								throw e;
-							}
-						}
-						throw new AntigravityAcpError("quota", "Antigravity quota exhausted on every account");
-					})().catch((e2: unknown) => writer.fail(e2, options.signal?.aborted === true || isAbort(e2)));
+				throw new AntigravityAcpError("quota", "Antigravity quota exhausted on every account");
+			};
+			void dispatch.catch((error: unknown) => {
+				if (error instanceof AcpAuthReplay || isQuotaFailure(error)) {
+					void replayAcrossAccounts(error).catch((replayError: unknown) => writer.fail(replayError, options.signal?.aborted === true || isAbort(replayError)));
 					return;
 				}
 				writer.fail(error, options.signal?.aborted === true || isAbort(error));
@@ -1833,7 +1836,8 @@ export class AntigravityRuntime {
 			const replayWriter = binding.writer ?? writer;
 			const authReplay = ompDispatched && !binding.ompInvalidated && !binding.abortRequested && !isAbort(error) &&
 				replayWriter === writer && replayWriter.message.content.length === 0 &&
-				!this.authReplayedWriters.has(writer) && isProcessReplayFailure(error);
+				(isQuotaFailure(error) ? this.hasRotationCandidate(options) : (!this.authReplayedWriters.has(writer) && isProcessReplayFailure(error)));
+			if (isQuotaFailure(error)) this.noteQuotaExhausted(options);
 			if (!authReplay) binding.writer?.fail(error, isAbort(error));
 			if (!ompDispatched) {
 				if (!ompInFlightPersisted) binding.ompInFlight = false;
@@ -1876,7 +1880,7 @@ export class AntigravityRuntime {
 				this.retainDelivery(binding);
 				await this.invalidateBinding(binding);
 				this.authReplayedWriters.add(writer);
-				throw new AcpAuthReplay();
+				throw new AcpAuthReplay(error);
 			} else if (ompDispatched && !binding.ompInvalidated) {
 				// The prompt may have reached the server before a quota refusal.
 				// Never keep the pre-dispatch checkpoint as a resumable boundary:
@@ -2081,7 +2085,8 @@ export class AntigravityRuntime {
 			const replayWriter = binding.writer ?? writer;
 			const authReplay = !binding.ompInvalidated && !binding.abortRequested && !isAbort(error) &&
 				replayWriter === writer && replayWriter.message.content.length === 0 &&
-				!this.authReplayedWriters.has(writer) && isProcessReplayFailure(error);
+				(isQuotaFailure(error) ? this.hasRotationCandidate(options) : (!this.authReplayedWriters.has(writer) && isProcessReplayFailure(error)));
+			if (isQuotaFailure(error)) this.noteQuotaExhausted(options);
 			if (!authReplay) binding.writer?.fail(error, isAbort(error));
 			if (authReplay) {
 				// A side turn has no checkpoint worth keeping: drop the expired
@@ -2090,7 +2095,7 @@ export class AntigravityRuntime {
 				binding.writer = undefined;
 				await this.invalidateBinding(binding).catch(() => undefined);
 				this.authReplayedWriters.add(writer);
-				throw new AcpAuthReplay();
+				throw new AcpAuthReplay(error);
 			}
 			binding.shadow = {
 				kind: "uncertain",
@@ -3223,9 +3228,15 @@ async function raceAuthentication<T>(
 // once on a fresh process, and the rebuild reseeds history from OMP, so an
 // idle hour costs one seamless retry instead of a sign-in error.
 class AcpAuthReplay extends Error {
-	constructor() {
+	constructor(readonly original?: unknown) {
 		super("Antigravity auth expired mid-session; replaying once on a fresh process");
 	}
+}
+
+function isQuotaFailure(error: unknown): boolean {
+	if (error instanceof AntigravityAcpError && error.code === "quota") return true;
+	const classified = classifyAcpFailure(error);
+	return classified instanceof AcpFailure && classified.code === "quota";
 }
 
 function isProcessReplayFailure(error: unknown): boolean {

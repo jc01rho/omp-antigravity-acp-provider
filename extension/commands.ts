@@ -1,7 +1,7 @@
 import { describeCredentialStorage } from "./runtime.mjs";
 import { saveAdapterPermissionMode, updateAdapterConfig, type AdapterPermissionMode } from "./adapter-config.ts";
 import { antigravityAccountEmail, authReady, formatLogoutSummary, inspectAcpAuth, keychain, ompCredentialSummary, type CommandAuthCoordinator, type OmpCommandContext } from "./auth-sync.ts";
-import { AccountStore, normalizeAccountId } from "./account-store.ts";
+import { AccountStore, isSafeAccountId, normalizeAccountId } from "./account-store.ts";
 import fs from "node:fs";
 import { ensureAccountHome, inspectStoreAccount } from "./account-env.ts";
 import { clearAntigravityCredentials, clearAntigravityLogoutMarker } from "./runtime/acp/antigravity.ts";
@@ -451,7 +451,7 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
     if (command === "login" || command === "add") {
       if (parts.length > 2) throw new Error("Usage: /antigravity-acp login|add [account-id]");
       const requestedId = value ? normalizeAccountId(value) : undefined;
-      if (value && !requestedId) throw new Error("Usage: /antigravity-acp login|add [account-id]");
+      if (value && (!requestedId || !isSafeAccountId(value))) throw new Error("Usage: /antigravity-acp login|add [account-id]");
       const previousAccountId = deps.getCurrentAccount?.();
       await deps.prepareRuntime();
       const store = deps.accountStore;
