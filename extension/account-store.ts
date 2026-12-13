@@ -271,6 +271,21 @@ export class AccountStore {
 
 	private save(config: AccountStoreConfig & { accounts: AccountRecord[] }): void {
 		const target = this.configPath;
+		const lockPath = target + ".lock";
+		fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+		let lockFd: number | undefined;
+		try {
+			lockFd = fs.openSync(lockPath, "wx");
+		} catch {
+			// Another writer holds the lock; fall through and merge against the latest snapshot below.
+		}
+		try { this.saveLocked(config); } finally {
+			if (lockFd !== undefined) { try { fs.closeSync(lockFd); } catch {} try { fs.rmSync(lockPath, { force: true }); } catch {} }
+		}
+	}
+
+	private saveLocked(config: AccountStoreConfig & { accounts: AccountRecord[] }): void {
+		const target = this.configPath;
 		const fresh = this.parsed().accounts;
 		const intended = new Set(config.accounts.map(a => a.id));
 		const freshOnly = fresh.filter(f => !intended.has(f.id) && !this.deletedIds.has(f.id));
