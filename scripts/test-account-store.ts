@@ -70,5 +70,16 @@ assert.equal(moved.id, accountIdForEmail(email));
 assert.equal(inspectAccountEmail(move.homeOf(moved.id)), email, "credentials moved to the hashed home");
 assert.equal(move.get("pending-1"), undefined, "pending record removed after the move");
 
+
+const delDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-account-del-"));
+const del = new AccountStore(delDir, { now: () => clock });
+del.register("gone-1");
+del.register("keep-1");
+assert.equal(del.remove("gone-1"), true);
+assert.equal(del.get("gone-1"), undefined, "removed account stays removed after save merge");
+del.register("keep-2");
+assert.equal(del.get("gone-1"), undefined, "later saves do not resurrect a removed account");
+assert.deepEqual(del.list().map(a => a.id).sort(), ["keep-1", "keep-2"]);
+
 console.log("Account store selection, cooldown and registry persistence: PASS");
 

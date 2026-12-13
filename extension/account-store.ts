@@ -60,6 +60,7 @@ export class AccountStore {
 	readonly accountsRoot: string;
 	private readonly configPath: string;
 	private readonly now: () => number;
+	private readonly deletedIds = new Set<string>();
 	private readonly legacyGeminiHome: string;
 	private readonly legacyEnv: NodeJS.ProcessEnv;
 
@@ -87,8 +88,11 @@ export class AccountStore {
 		let raw: string;
 		try {
 			raw = fs.readFileSync(this.configPath, "utf8");
-		} catch {
-			return { selector: undefined, cooldownMs: undefined, accounts: [] };
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+				return { selector: undefined, cooldownMs: undefined, accounts: [] };
+			}
+			throw new Error("Failed to read the Antigravity account registry", { cause: error });
 		}
 		try {
 			const parsed = JSON.parse(raw) as {
@@ -155,6 +159,7 @@ export class AccountStore {
 	remove(id: string): boolean {
 		const parsed = this.parsed();
 		if (!parsed.accounts.some((account) => account.id === id)) return false;
+		this.deletedIds.add(id);
 		this.save({ ...parsed, accounts: parsed.accounts.filter((account) => account.id !== id) });
 		return true;
 	}
@@ -267,8 +272,9 @@ export class AccountStore {
 	private save(config: AccountStoreConfig & { accounts: AccountRecord[] }): void {
 		const target = this.configPath;
 		const fresh = this.parsed().accounts;
-		const mergedAccounts = [...config.accounts];
-		for (const f of fresh) if (!mergedAccounts.some(a => a.id === f.id)) mergedAccounts.push(f);
+		const intended = new Set(config.accounts.map(a => a.id));
+		const freshOnly = fresh.filter(f => !intended.has(f.id) && !this.deletedIds.has(f.id));
+		const mergedAccounts = [...config.accounts, ...freshOnly];
 		config = { ...config, accounts: mergedAccounts };
 		fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
 		const temporary = `${target}.${randomUUID()}.tmp`;

@@ -639,7 +639,6 @@ export class AntigravityRuntime {
 	private readonly connectionFactory: AntigravityConnectionFactory;
 	private accountStore: AccountStore | undefined;
 	private currentAccountId: string | undefined;
-	private readonly accountRotationTried = new Set<string>();
 
 	setAccountStore(store: AccountStore | undefined): void { this.accountStore = store; }
 
@@ -655,38 +654,33 @@ export class AntigravityRuntime {
 
 	currentAccount(): string | undefined { return this.currentAccountId; }
 
-	private selectAccountForRequest(explicit?: string): string | undefined {
+	private selectAccountForRequest(explicit?: string, tried?: ReadonlySet<string>): string | undefined {
 		if (explicit) return explicit;
 		if (this.currentAccountId && this.accountStore && !this.accountStore.isCoolingDown(this.currentAccountId)) return this.currentAccountId;
-		const next = this.accountStore?.selectAccount([...this.accountRotationTried].filter(id => this.accountStore?.isCoolingDown(id)));
-		if (next) { this.currentAccountId = next; return next; }
+		const excluded = tried ? [...tried].filter(id => this.accountStore?.isCoolingDown(id)) : [];
+		const next = this.accountStore?.selectAccount(excluded);
+		if (next) return next;
 		if (this.accountStore && this.accountStore.list().length > 0) {
 			throw new AntigravityAcpError("quota", "Antigravity quota exhausted on every account");
 		}
 		return this.currentAccountId;
 	}
 
-	private tryRotateAccount(options: OmpStreamOptions): boolean {
-		if (!this.accountStore || !this.currentAccountId) return false;
-		this.accountStore.markQuotaExhausted(this.currentAccountId);
-		this.accountRotationTried.add(this.currentAccountId);
-		const next = this.accountStore.selectAccount([...this.accountRotationTried]);
+	private tryRotateAccount(options: OmpStreamOptions, tried: Set<string>): boolean {
+		if (!this.accountStore) return false;
+		const current = options.accountId ?? this.currentAccountId;
+		if (!current) return false;
+		this.accountStore.markQuotaExhausted(current);
+		tried.add(current);
+		const next = this.accountStore.selectAccount([...tried]);
 		if (!next) return false;
-		this.currentAccountId = next;
-		this.accountStore.markUsed(next);
 		options.accountId = next;
+		this.accountStore.markUsed(next);
 		return true;
 	}
 
-	private expireAccountRotation(): void {
-		if (!this.accountStore) return;
-		for (const id of [...this.accountRotationTried]) {
-			if (!this.accountStore.isCoolingDown(id)) this.accountRotationTried.delete(id);
-		}
-	}
-
 	private rotationOptions(options: OmpStreamOptions): OmpStreamOptions {
-		return { ...options, accountId: this.currentAccountId };
+		return { ...options };
 	}
 
 	private accountGeminiHomeFor(accountId: string | undefined): string | undefined {
@@ -737,8 +731,7 @@ export class AntigravityRuntime {
 			};
 			// The fingerprint hint depends on the routed instruction channel, so
 			// each run path sets it once the binding's routing is known.
-			this.expireAccountRotation();
-		if (options.accountId) this.currentAccountId = options.accountId;
+			const rotationTried = new Set<string>();
 		const route = resolveSessionRoute(options.sessionId, options.parentSessionId);
 			const dispatch = route.kind === "shadow"
 				? this.runShadow(route, model, resolvedContext, options, writer)
@@ -752,7 +745,7 @@ export class AntigravityRuntime {
 								else await this.runQueued(model, resolvedContext, this.rotationOptions(options), writer);
 								return;
 							} catch (e) {
-								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options)) continue;
+								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options, rotationTried)) continue;
 								throw e;
 							}
 						}
@@ -761,7 +754,7 @@ export class AntigravityRuntime {
 					void attemptReplay().catch((retryError: unknown) => writer.fail(retryError, options.signal?.aborted === true || isAbort(retryError)));
 					return;
 				}
-				if (error instanceof AntigravityAcpError && error.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options)) {
+				if (error instanceof AntigravityAcpError && error.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options, rotationTried)) {
 					void (async () => {
 						for (let attempt = 0; attempt < (this.accountStore?.list().length ?? 1) + 1; attempt++) {
 							try {
@@ -769,7 +762,7 @@ export class AntigravityRuntime {
 								else await this.runQueued(model, resolvedContext, this.rotationOptions(options), writer);
 								return;
 							} catch (e) {
-								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options)) continue;
+								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options, rotationTried)) continue;
 								throw e;
 							}
 						}
