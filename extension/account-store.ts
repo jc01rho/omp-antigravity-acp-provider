@@ -37,7 +37,13 @@ export function accountIdForEmail(email: string): string {
 }
 
 export function normalizeAccountId(raw: string): string {
-	return raw.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
+	const cleaned = raw.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
+	return cleaned === "primary" ? "" : cleaned;
+}
+
+export function isSafeAccountId(raw: string): boolean {
+	const id = normalizeAccountId(raw);
+	return id.length > 0 && id === raw && !raw.includes("/") && !raw.includes("\\") && raw !== "." && raw !== ".." && !path.isAbsolute(raw);
 }
 
 export function isAccountSelectorStrategy(value: unknown): value is AccountSelectorStrategy {
@@ -66,6 +72,7 @@ export class AccountStore {
 	}
 
 	homeOf(id: string): string {
+		if (!isSafeAccountId(id)) throw new Error("Invalid account id: " + id);
 		return resolveAntigravityAccountGeminiHome(path.dirname(this.accountsRoot), id);
 	}
 
@@ -123,6 +130,7 @@ export class AccountStore {
 	}
 
 	register(id: string, label?: string): AccountRecord {
+		if (!isSafeAccountId(id)) throw new Error("Invalid account id: " + id);
 		const parsed = this.parsed();
 		const existing = parsed.accounts.find((account) => account.id === id);
 		if (existing) {
@@ -198,13 +206,33 @@ export class AccountStore {
 
 	registerFromHome(geminiHome: string, fallbackId?: string): AccountRecord | undefined {
 		const email = inspectAccountEmail(geminiHome);
+		const pendingId = fallbackId ? normalizeAccountId(fallbackId) : undefined;
 		if (email) {
 			const id = accountIdForEmail(email);
-			return { ...this.register(id, email), label: email };
+			const targetHome = this.homeOf(id);
+			if (pendingId && pendingId !== id && geminiHome !== targetHome) {
+				fs.mkdirSync(path.dirname(targetHome), { recursive: true, mode: 0o700 });
+				for (const name of ["antigravity-acp"]) {
+					const from = path.join(geminiHome, name);
+					const to = path.join(targetHome, name);
+					try {
+						fs.rmSync(to, { recursive: true, force: true });
+						fs.renameSync(from, to);
+					} catch {
+						try { fs.cpSync(from, to, { recursive: true }); } catch {}
+					}
+				}
+				if (pendingId) this.remove(pendingId);
+			}
+			const record = this.register(id, email);
+			this.clearQuotaExhaustion(id);
+			return { ...record, label: email };
 		}
-		const id = fallbackId ? normalizeAccountId(fallbackId) : undefined;
+		const id = pendingId ?? undefined;
 		if (!id) return undefined;
-		return this.register(id);
+		const record = this.register(id);
+		this.clearQuotaExhaustion(id);
+		return record;
 	}
 
 	emailOf(id: string): string | undefined {
@@ -216,6 +244,8 @@ export class AccountStore {
 		return inspectAntigravityAuth(path.join(this.homeOf(id), "antigravity-acp"), {
 			...this.legacyEnv,
 			GEMINI_HOME: this.homeOf(id),
+			AGY_ACP_FORCE_FILE_STORAGE: "1",
+			SSH_CONNECTION: this.legacyEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
 		});
 	}
 
@@ -260,7 +290,10 @@ export function legacyGeminiHomeFromEnv(env: NodeJS.ProcessEnv = process.env): s
 	const home = env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir();
 	const geminiHome = env.GEMINI_HOME?.trim();
 	if (geminiHome) {
-		if (geminiHome === "~" || geminiHome.startsWith("~/") || geminiHome.startsWith("~\\")) {
+		if (geminiHome === "~") {
+		return path.join(home, ".gemini");
+	}
+	if (geminiHome.startsWith("~/") || geminiHome.startsWith("~\\")) {
 			return path.join(home, geminiHome.slice(2));
 		}
 		return geminiHome;

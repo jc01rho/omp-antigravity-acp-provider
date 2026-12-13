@@ -448,10 +448,11 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
       if (parts.length > 2) throw new Error("Usage: /antigravity-acp login|add [account-id]");
       const requestedId = value ? normalizeAccountId(value) : undefined;
       if (value && !requestedId) throw new Error("Usage: /antigravity-acp login|add [account-id]");
-      if (value) throw new Error("Usage: /antigravity-acp login");
+      if (command === "login" && value) throw new Error("Usage: /antigravity-acp login");
+      const previousAccountId = deps.getCurrentAccount?.();
       await deps.prepareRuntime();
       const store = deps.accountStore;
-      const pendingAccountId = requestedId ?? (parts.length === 2 || command === "add" ? "account-" + Date.now().toString(36) : undefined);
+      const pendingAccountId = requestedId ?? (parts.length === 2 || command === "add" ? "account-" + crypto.randomUUID().slice(0, 8) : undefined);
       if (store && pendingAccountId) {
         ensureAccountHome(store, pendingAccountId);
         deps.setCurrentAccount?.(pendingAccountId);
@@ -486,6 +487,10 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
         }
       } catch (error) {
         deps.auth.cancelFreshGoogleLogin(loginAttempt);
+        if (store && pendingAccountId) {
+          try { store.remove(pendingAccountId); } catch {}
+          deps.setCurrentAccount?.(previousAccountId);
+        }
         throw error;
       }
       const auth = await inspectAcpAuth();
@@ -537,8 +542,7 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
         return a.id + active + (info.email ? " <" + info.email + ">" : "") + " · " + info.health.status + cool;
       });
       const legacy = store.legacyHealth();
-      const legacyEmail = (() => { try { return undefined; } catch { return undefined; } })();
-      void legacyEmail;
+
       ctx.ui.notify(section("Antigravity ACP accounts", [
         ["Selector", store.selector() + " · cooldown " + Math.round(store.cooldownMs() / 1000) + "s"],
         ["Primary (legacy profile)", legacy.status],

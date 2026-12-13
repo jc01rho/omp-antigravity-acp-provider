@@ -48,5 +48,27 @@ const reg = store.registerFromHome(path.join(dir, "accounts", "acct-x"));
 assert.equal(reg?.id, accountIdForEmail(email));
 assert.equal(reg?.label, email);
 
+
+assert.throws(() => store.register("../evil"), /Invalid account id/);
+assert.throws(() => store.register("primary"), /Invalid account id/);
+assert.throws(() => store.homeOf("../evil"), /Invalid account id/);
+
+const ffDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-account-ff-"));
+const ff = new AccountStore(ffDir, { now: () => clock });
+fs.writeFileSync(path.join(ffDir, "config.json"), JSON.stringify({ selector: "fill-first", accounts: [{ id: "f1" }, { id: "f2" }] }));
+ff.markUsed("f1");
+assert.equal(ff.selectAccount(), "f1", "fill-first keeps the first usable account");
+
+const moveDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-account-move-"));
+const move = new AccountStore(moveDir, { now: () => clock });
+const pendingHome = move.homeOf("pending-1");
+fs.mkdirSync(path.join(pendingHome, "antigravity-acp"), { recursive: true });
+fs.writeFileSync(path.join(pendingHome, "antigravity-acp", "acp_token.json"), token);
+const moved = move.registerFromHome(pendingHome, "pending-1");
+assert.ok(moved, "registerFromHome returns a record");
+assert.equal(moved.id, accountIdForEmail(email));
+assert.equal(inspectAccountEmail(move.homeOf(moved.id)), email, "credentials moved to the hashed home");
+assert.equal(move.get("pending-1"), undefined, "pending record removed after the move");
+
 console.log("Account store selection, cooldown and registry persistence: PASS");
 

@@ -109,7 +109,7 @@ export function createAntigravityProvider(runtime = new AntigravityRuntime()): A
 				async check({ ctx, credential }) {
 					if (credential?.key) return { type: "api_key", source: "Pi auth store" };
 					if (await ctx.env("GEMINI_API_KEY")) return { type: "api_key", source: "GEMINI_API_KEY" };
-					if (hasAntigravityAuth()) {
+					if (hasAntigravityAuth() || runtime.anyAccountReady()) {
 						return { type: "api_key", source: "Antigravity OAuth refresh token" };
 					}
 					return undefined;
@@ -122,7 +122,7 @@ export function createAntigravityProvider(runtime = new AntigravityRuntime()): A
 							source: credential?.key ? "Pi auth store" : "GEMINI_API_KEY",
 						};
 					}
-					if (hasAntigravityAuth()) {
+					if (hasAntigravityAuth() || runtime.anyAccountReady()) {
 						return { auth: { apiKey: MANAGED_AUTH_MARKER }, source: "Antigravity OAuth refresh token" };
 					}
 					return undefined;

@@ -423,10 +423,10 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
       credential: options.sharedDaemonCredential ?? "managed",
     } as const;
     const sharedDaemonEnabled = resolveSharedDaemonEnabled(adapterConfig.sharedDaemon, env);
-    const sharedDaemon = options.sharedDaemon
+    const sharedDaemon = options.accountGeminiHome ? undefined : (options.sharedDaemon
       ?? (sharedDaemonEnabled && options.command === undefined && options.entryPath === undefined
         ? { stateDir, idleTimeoutMs: sharedDaemonIdleMs }
-        : undefined);
+        : undefined));
     // `launch` record comes from an inspected plan (quota) and is already the
     // verified target; inference never supplies it and still resolves and
     // verifies the selected plan below.
@@ -703,6 +703,7 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
     }, currentPermissionProfile().wireMode, sessionStore);
     instrumentRuntime(runtime, diagnostics);
     runtime.setAccountStore(accountStore);
+    runtime.setCurrentAccount(currentAccountId);
     return {
       runtime,
       provider: createAntigravityProvider(runtime).provider,
@@ -949,7 +950,7 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
     isSharedDaemonEnabled: () => resolveSharedDaemonEnabled(adapterConfig.sharedDaemon),
     inspectSharedDaemons: () => inspectSharedDaemons(stateDir),
     accountStore,
-    setCurrentAccount: id => { const r = runtimes.peek(undefined); void r; currentAccountId = id ?? currentAccountId; for (const b of runtimes.values()) (b.runtime as any).setAccountStore(accountStore); },
+    setCurrentAccount: id => { currentAccountId = id; for (const b of runtimes.values()) b.runtime.setCurrentAccount(id); },
     getCurrentAccount: () => currentAccountId,
     onModelsUpdated: models => {
       initialModels = models;

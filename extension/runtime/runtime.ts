@@ -645,6 +645,14 @@ export class AntigravityRuntime {
 
 	getAccountStore(): AccountStore | undefined { return this.accountStore; }
 
+	anyAccountReady(): boolean {
+		if (!this.accountStore) return false;
+		if (this.accountStore.legacyHealth().status === "oauth-refreshable") return true;
+		return this.accountStore.list().some(a => this.accountStore!.healthOf(a.id).status === "oauth-refreshable");
+	}
+
+	setCurrentAccount(accountId: string | undefined): void { this.currentAccountId = accountId; }
+
 	currentAccount(): string | undefined { return this.currentAccountId; }
 
 	private selectAccountForRequest(explicit?: string): string | undefined {
@@ -663,9 +671,15 @@ export class AntigravityRuntime {
 		if (!next) return false;
 		this.currentAccountId = next;
 		this.accountStore.markUsed(next);
-		const geminiHome = this.accountGeminiHomeFor(next);
-		if (geminiHome) options.accountId = next;
+		options.accountId = next;
 		return true;
+	}
+
+	private expireAccountRotation(): void {
+		if (!this.accountStore) return;
+		for (const id of [...this.accountRotationTried]) {
+			if (!this.accountStore.isCoolingDown(id)) this.accountRotationTried.delete(id);
+		}
 	}
 
 	private rotationOptions(options: OmpStreamOptions): OmpStreamOptions {
@@ -720,26 +734,44 @@ export class AntigravityRuntime {
 			};
 			// The fingerprint hint depends on the routed instruction channel, so
 			// each run path sets it once the binding's routing is known.
-			if (options.accountId) this.currentAccountId = options.accountId;
+			this.expireAccountRotation();
+		if (options.accountId) this.currentAccountId = options.accountId;
 		const route = resolveSessionRoute(options.sessionId, options.parentSessionId);
 			const dispatch = route.kind === "shadow"
 				? this.runShadow(route, model, resolvedContext, options, writer)
 				: this.runQueued(model, resolvedContext, options, writer);
 			void dispatch.catch((error: unknown) => {
 				if (error instanceof AcpAuthReplay) {
-					const replay = route.kind === "shadow"
-						? this.runShadow(route, model, resolvedContext, options, writer)
-						: this.runQueued(model, resolvedContext, options, writer);
-					void replay.catch((retryError: unknown) => {
-						if (retryError instanceof AntigravityAcpError && retryError.code === "quota" && this.tryRotateAccount(options)) {
-							const replay2 = route.kind === "shadow"
-								? this.runShadow(route, model, resolvedContext, this.rotationOptions(options), writer)
-								: this.runQueued(model, resolvedContext, this.rotationOptions(options), writer);
-							void replay2.catch((e2: unknown) => writer.fail(e2, options.signal?.aborted === true || isAbort(e2)));
-						} else {
-							writer.fail(retryError, options.signal?.aborted === true || isAbort(retryError));
+					const attemptReplay = async (): Promise<void> => {
+						for (let attempt = 0; attempt < (this.accountStore?.list().length ?? 1) + 1; attempt++) {
+							try {
+								if (route.kind === "shadow") await this.runShadow(route, model, resolvedContext, this.rotationOptions(options), writer);
+								else await this.runQueued(model, resolvedContext, this.rotationOptions(options), writer);
+								return;
+							} catch (e) {
+								if (e instanceof AntigravityAcpError && e.code === "quota" && this.tryRotateAccount(options)) continue;
+								throw e;
+							}
 						}
-					});
+						throw new AntigravityAcpError("quota", "Antigravity quota exhausted on every account");
+					};
+					void attemptReplay().catch((retryError: unknown) => writer.fail(retryError, options.signal?.aborted === true || isAbort(retryError)));
+					return;
+				}
+				if (error instanceof AntigravityAcpError && error.code === "quota" && this.tryRotateAccount(options)) {
+					void (async () => {
+						for (let attempt = 0; attempt < (this.accountStore?.list().length ?? 1) + 1; attempt++) {
+							try {
+								if (route.kind === "shadow") await this.runShadow(route, model, resolvedContext, this.rotationOptions(options), writer);
+								else await this.runQueued(model, resolvedContext, this.rotationOptions(options), writer);
+								return;
+							} catch (e) {
+								if (e instanceof AntigravityAcpError && e.code === "quota" && this.tryRotateAccount(options)) continue;
+								throw e;
+							}
+						}
+						throw new AntigravityAcpError("quota", "Antigravity quota exhausted on every account");
+					})().catch((e2: unknown) => writer.fail(e2, options.signal?.aborted === true || isAbort(e2)));
 					return;
 				}
 				writer.fail(error, options.signal?.aborted === true || isAbort(error));
@@ -892,7 +924,7 @@ export class AntigravityRuntime {
 		const useManualOAuth = manualInteraction !== undefined && shouldUseHeadlessOAuth();
 		const relay = useManualOAuth ? new HeadlessOAuthRelay() : undefined;
 		const geminiHome = this.accountGeminiHomeFor(this.selectAccountForRequest());
-		const loginEnv = geminiHome ? { ...(relay?.env ?? {}), GEMINI_HOME: geminiHome } : relay?.env;
+		const loginEnv = relay ? { ...process.env, ...relay.env, ...(geminiHome ? { GEMINI_HOME: geminiHome } : {}) } : (geminiHome ? { ...process.env, GEMINI_HOME: geminiHome } : undefined);
 		const connection = this.createConnection({
 			cwd: process.cwd(),
 			...(geminiHome ? { accountGeminiHome: geminiHome } : {}),
