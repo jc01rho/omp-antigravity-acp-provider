@@ -465,7 +465,6 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
         // runs the same flow and additionally stores the provider marker.
         const lease = deps.acquireRuntimeForSession ? deps.acquireRuntimeForSession() : { value: deps.getRuntimeForSession(), release: () => {} };
         loginLease = lease;
-        if (pendingAccountId) lease.value.runtime.setCurrentAccount?.(pendingAccountId);
         try {
           await lease.value.provider.auth.oauth.login({
             signal: undefined,
@@ -487,7 +486,7 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
         if (store && pendingAccountId) {
           const home = store.homeOf(pendingAccountId);
           const registered = store.registerFromHome(home, pendingAccountId);
-          if (registered) deps.setCurrentAccount?.(registered.id);
+          if (registered) { deps.setCurrentAccount?.(registered.id); lease.value.runtime.setCurrentAccount?.(registered.id); }
         }
       } catch (error) {
         if (loginAttempt) deps.auth.cancelFreshGoogleLogin(loginAttempt);
