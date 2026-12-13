@@ -84,8 +84,14 @@ export class AccountStore {
 		let accounts: AccountRecord[] = [];
 		let selector: AccountSelectorStrategy | undefined;
 		let cooldownMs: number | undefined;
+		let raw: string;
 		try {
-			const parsed = JSON.parse(fs.readFileSync(this.configPath, "utf8")) as {
+			raw = fs.readFileSync(this.configPath, "utf8");
+		} catch {
+			return { selector: undefined, cooldownMs: undefined, accounts: [] };
+		}
+		try {
+			const parsed = JSON.parse(raw) as {
 				accounts?: unknown;
 				selector?: unknown;
 				cooldownMs?: unknown;
@@ -107,7 +113,8 @@ export class AccountStore {
 			}
 			if (isSelectorStrategy(parsed.selector)) selector = parsed.selector;
 			if (typeof parsed.cooldownMs === "number" && Number.isFinite(parsed.cooldownMs) && parsed.cooldownMs >= 0) cooldownMs = parsed.cooldownMs;
-		} catch {
+		} catch (error) {
+			throw new Error("Antigravity account registry config is corrupt", { cause: error });
 		}
 		return { selector, cooldownMs, accounts };
 	}
@@ -259,6 +266,10 @@ export class AccountStore {
 
 	private save(config: AccountStoreConfig & { accounts: AccountRecord[] }): void {
 		const target = this.configPath;
+		const fresh = this.parsed().accounts;
+		const mergedAccounts = [...config.accounts];
+		for (const f of fresh) if (!mergedAccounts.some(a => a.id === f.id)) mergedAccounts.push(f);
+		config = { ...config, accounts: mergedAccounts };
 		fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
 		const temporary = `${target}.${randomUUID()}.tmp`;
 		try {

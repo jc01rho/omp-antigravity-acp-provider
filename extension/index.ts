@@ -373,9 +373,11 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
   // OMP-stored API key is not guessed at here: the ACP server's advertised
   // api-key method validates the actual secret during session setup. The
   // managed marker is an OMP placeholder, never a substitute credential.
+  const accountStore = new AccountStore(stateDir);
   async function requireAcpAuth(apiKey?: string): Promise<void> {
     if (usableApiKey(apiKey)) return;
     if (await authReady(authRuntimeSource)) return;
+    if (accountStore.list().some(a => accountStore.healthOf(a.id).status === "oauth-refreshable")) return;
     throw new Error("Antigravity ACP is not signed in. Run /login (or /antigravity-acp login) before sending a message.");
   }
 
@@ -676,7 +678,6 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
     if (live) return live.runtime.hasWarmServerManagedContext(id, modelId, cwd, wireMode, scope);
     return retained?.catalogModelId === modelId && retained.cwd === cwd && retained.wireMode === wireMode;
   });
-  const accountStore = new AccountStore(stateDir);
   const runtimes = new SessionRuntimePool(() => {
     const ownedConnections = new Set<TierConnection>();
     const runtime = new AntigravityRuntime((options: ConstructorParameters<typeof TierConnection>[0]) => {
@@ -755,6 +756,12 @@ function createAdapterEngine(stateDir: string, createConnection: typeof defaultC
     clearCredentials: () => {
       for (const a of accountStore.list()) clearAntigravityCredentials(accountStore.homeOf(a.id) + "/antigravity-acp");
       clearAntigravityCredentials();
+      try {
+        for (const name of fs.readdirSync(accountStore.accountsRoot)) {
+          if (accountStore.list().some(a => a.id === name)) continue;
+          fs.rmSync(path.join(accountStore.accountsRoot, name), { recursive: true, force: true });
+        }
+      } catch {}
       for (const a of accountStore.list()) accountStore.remove(a.id);
       currentAccountId = undefined;
       for (const b of runtimes.values()) b.runtime.setCurrentAccount(undefined);
