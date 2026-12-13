@@ -74,6 +74,7 @@ export function createAntigravityProvider(runtime = new AntigravityRuntime()): A
 									signal,
 								}),
 						},
+						runtime.currentAccount(),
 					);
 					return {
 						type: "oauth",
@@ -140,7 +141,7 @@ export function createAntigravityProvider(runtime = new AntigravityRuntime()): A
 						: undefined;
 			let discovered;
 			try {
-				discovered = projectModels(await runtime.discoverModels(key, context.signal));
+				discovered = projectModels(await runtime.discoverModels(key, context.signal, runtime.currentAccount()));
 			} catch {
 				// Startup refresh must not hide the conservative offline catalog when
 				// authentication is absent, expired, or temporarily unavailable.
