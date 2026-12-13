@@ -55,6 +55,8 @@ export interface RuntimeBundleView {
       oauth: {
         login: (callbacks: {
           signal?: AbortSignal;
+          accountId?: string;
+          tried?: ReadonlySet<string>;
           notify: (event: { message?: string; links?: Array<{ url: string }> }) => void;
           prompt: (request: { message: string; placeholder?: string }) => Promise<string>;
         }) => Promise<Record<string, unknown>>;
@@ -468,6 +470,8 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
         try {
           await lease.value.provider.auth.oauth.login({
             signal: undefined,
+            accountId: pendingAccountId,
+            tried: new Set<string>(),
             notify(event) {
               const link = event.links?.[0];
               if (link) ctx.ui.notify(`${event.message ?? "Open this URL to authorize:"}\n${link.url}`, "info");

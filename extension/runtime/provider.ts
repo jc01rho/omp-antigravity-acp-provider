@@ -19,6 +19,8 @@ export interface AntigravityProvider extends Omit<Provider<"antigravity-acp-prov
 			loginLabel: string;
 			login(interaction: {
 				signal?: AbortSignal;
+				accountId?: string;
+				tried?: ReadonlySet<string>;
 				notify: (event: { type?: "progress" | "info"; message?: string; links?: Array<{ url: string; label?: string }> }) => void;
 				prompt: (prompt: { type?: "secret" | "text" | "manual_code"; message: string; placeholder?: string; signal?: AbortSignal }) => Promise<string>;
 			}): Promise<{
@@ -74,7 +76,8 @@ export function createAntigravityProvider(runtime = new AntigravityRuntime()): A
 									signal,
 								}),
 						},
-						runtime.currentAccount(),
+						(interaction as { accountId?: string }).accountId ?? runtime.currentAccount(),
+						(interaction as { tried?: ReadonlySet<string> }).tried,
 					);
 					return {
 						type: "oauth",
