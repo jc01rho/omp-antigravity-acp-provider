@@ -279,11 +279,14 @@ export class AccountStore {
 		fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
 		const temporary = `${target}.${randomUUID()}.tmp`;
 		try {
+			const preserved = this.preserveConfig();
 			const merged: Record<string, unknown> = {
-				...this.preserveConfig(),
-				...(config.selector === undefined ? {} : { selector: config.selector }),
-				...(config.cooldownMs === undefined ? {} : { cooldownMs: config.cooldownMs }),
+				...preserved,
 				accounts: config.accounts,
+				...("selector" in preserved ? {} : (config.selector === undefined ? {} : { selector: config.selector })),
+				...("cooldownMs" in preserved ? {} : (config.cooldownMs === undefined ? {} : { cooldownMs: config.cooldownMs })),
+				...("selector" in preserved && config.selector !== undefined && config.selector !== preserved.selector ? { selector: preserved.selector } : {}),
+				...("cooldownMs" in preserved && config.cooldownMs !== undefined && config.cooldownMs !== preserved.cooldownMs ? { cooldownMs: preserved.cooldownMs } : {}),
 			};
 			fs.writeFileSync(temporary, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 });
 			fs.renameSync(temporary, target);

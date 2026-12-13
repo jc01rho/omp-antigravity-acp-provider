@@ -2273,7 +2273,7 @@ export class AntigravityRuntime {
 		writer: PiEventWriter,
 		tools: NonNullable<Context["tools"]>,
 		instructions: BindingInstructions,
-		{ apiKey, signal, ompSessionContinuity, accountId }: OmpStreamOptions,
+		{ apiKey, signal, ompSessionContinuity, accountId: requestedAccountId }: OmpStreamOptions,
 	): Promise<Binding> {
 		const cwd = process.cwd();
 		let binding: Binding | undefined;
@@ -2287,7 +2287,7 @@ export class AntigravityRuntime {
 		let releaseLease: (() => Promise<void>) | undefined;
 		const connection = this.createConnection({
 			cwd,
-			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest(accountId)),
+			accountGeminiHome: this.accountGeminiHomeFor(requestedAccountId),
 			sharedDaemonCredential: sharedDaemonCredentialFingerprint(apiKey),
 			handlers: {
 				onUpdate: (notification) => this.consumeUpdate(binding, notification),
