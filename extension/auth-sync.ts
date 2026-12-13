@@ -659,7 +659,10 @@ export class OmpAuthCoordinator implements CommandAuthCoordinator {
     this.deps.onSyncProvider();
   }
 
-  async beginFreshGoogleLogin(_accountId?: string, _tried?: ReadonlySet<string>): Promise<FreshGoogleLoginAttempt> {
+  async beginFreshGoogleLogin(accountId?: string, tried?: ReadonlySet<string>): Promise<FreshGoogleLoginAttempt> {
+    if (accountId && tried?.has(accountId)) {
+      throw new Error("Antigravity account " + accountId + " was already tried in this login");
+    }
     await this.awaitFollowedLogout();
     if (this.deps.isPoolBusy()) {
       throw new Error("Wait for active Antigravity requests to finish before logging in.");
