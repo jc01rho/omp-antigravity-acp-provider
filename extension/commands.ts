@@ -494,7 +494,7 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
           try { store.remove(pendingAccountId); } catch {}
           try { fs.rmSync(store.homeOf(pendingAccountId), { recursive: true, force: true }); } catch {}
           if (deps.getCurrentAccount?.() === pendingAccountId) deps.setCurrentAccount?.(previousAccountId);
-          try { loginLease?.value.runtime.setCurrentAccount?.(previousAccountId); } catch {}
+          try { if ((loginLease?.value.runtime as any)?.currentAccount?.() === pendingAccountId) loginLease?.value.runtime.setCurrentAccount?.(previousAccountId); } catch {}
         }
         throw error;
       }
