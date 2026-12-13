@@ -457,7 +457,7 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
         ensureAccountHome(store, pendingAccountId);
         deps.setCurrentAccount?.(pendingAccountId);
       }
-      const loginAttempt = await deps.auth.beginFreshGoogleLogin();
+      const loginAttempt = await deps.auth.beginFreshGoogleLogin(pendingAccountId, new Set());
       // Direct Antigravity Google login through the command UI. OMP's /login
       // runs the same flow and additionally stores the provider marker.
       try {
