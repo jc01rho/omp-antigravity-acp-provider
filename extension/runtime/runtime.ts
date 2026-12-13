@@ -728,7 +728,8 @@ export class AntigravityRuntime {
 			// The fingerprint hint depends on the routed instruction channel, so
 			// each run path sets it once the binding's routing is known.
 			const rotationTried = new Set<string>();
-			const requestedAccountId = options.accountId ?? this.currentAccountId;
+			const rotationHint = options.accountId ?? this.currentAccountId;
+			const requestedAccountId = this.selectAccountForRequest(rotationHint, rotationTried);
 			const requestOptions: OmpStreamOptions = { ...options, accountId: requestedAccountId };
 		const route = resolveSessionRoute(options.sessionId, options.parentSessionId);
 			const dispatch = route.kind === "shadow"
