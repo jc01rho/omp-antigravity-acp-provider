@@ -84,8 +84,11 @@ export class AccountStore {
 	}
 
 	parsed(): AccountStoreConfig & { accounts: AccountRecord[] } {
+		return this.readParsedFresh();
+	}
+
+	captureBase(): void {
 		this.baseSnapshot = this.readParsedFresh();
-		return this.baseSnapshot;
 	}
 
 	private readParsedFresh(): AccountStoreConfig & { accounts: AccountRecord[] } {
@@ -148,6 +151,7 @@ export class AccountStore {
 	}
 
 	register(id: string, label?: string): AccountRecord {
+		this.captureBase();
 		this.deletedIds.delete(id);
 		if (!isSafeAccountId(id)) throw new Error("Invalid account id: " + id);
 		const parsed = this.parsed();
@@ -165,6 +169,7 @@ export class AccountStore {
 	}
 
 	remove(id: string): boolean {
+		this.captureBase();
 		const parsed = this.parsed();
 		if (!parsed.accounts.some((account) => account.id === id)) return false;
 		this.deletedIds.add(id);
@@ -173,6 +178,7 @@ export class AccountStore {
 	}
 
 	setLabel(id: string, label: string | undefined): AccountRecord | undefined {
+		this.captureBase();
 		const parsed = this.parsed();
 		const record = parsed.accounts.find((account) => account.id === id);
 		if (!record) return undefined;
@@ -183,6 +189,7 @@ export class AccountStore {
 	}
 
 	markQuotaExhausted(id: string, cooldownMs = this.cooldownMs()): void {
+		this.captureBase();
 		const parsed = this.parsed();
 		const record = parsed.accounts.find((account) => account.id === id);
 		if (!record) return;
@@ -191,6 +198,7 @@ export class AccountStore {
 	}
 
 	markUsed(id: string): void {
+		this.captureBase();
 		const parsed = this.parsed();
 		const record = parsed.accounts.find((account) => account.id === id);
 		if (!record) return;
@@ -199,6 +207,7 @@ export class AccountStore {
 	}
 
 	clearQuotaExhaustion(id: string): void {
+		this.captureBase();
 		const parsed = this.parsed();
 		const record = parsed.accounts.find((account) => account.id === id);
 		if (!record || record.quotaExhaustedUntil === undefined) return;
@@ -294,7 +303,7 @@ export class AccountStore {
 
 	private saveLocked(config: AccountStoreConfig & { accounts: AccountRecord[] }): void {
 		const target = this.configPath;
-		const fresh = this.parsed();
+		const fresh = this.readParsedFresh();
 		const base = this.baseSnapshot ?? fresh;
 		const baseById = new Map(base.accounts.map(a => [a.id, a] as const));
 		const freshById = new Map(fresh.accounts.map(a => [a.id, a] as const));
