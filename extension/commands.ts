@@ -456,7 +456,6 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
       const pendingAccountId = requestedId ?? (parts.length === 2 || command === "add" ? "account-" + crypto.randomUUID().slice(0, 8) : undefined);
       if (store && pendingAccountId) {
         ensureAccountHome(store, pendingAccountId);
-        deps.setCurrentAccount?.(pendingAccountId);
       }
       let loginAttempt: Awaited<ReturnType<typeof deps.auth.beginFreshGoogleLogin>> | undefined;
       try {
