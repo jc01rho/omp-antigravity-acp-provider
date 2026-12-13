@@ -679,10 +679,6 @@ export class AntigravityRuntime {
 		return true;
 	}
 
-	private rotationOptions(options: OmpStreamOptions): OmpStreamOptions {
-		return { ...options };
-	}
-
 	private accountGeminiHomeFor(accountId: string | undefined): string | undefined {
 		if (!accountId || !this.accountStore) return undefined;
 		return accountId === "primary" ? this.accountStore.primaryHome() : this.accountStore.homeOf(accountId);
@@ -733,6 +729,7 @@ export class AntigravityRuntime {
 			// each run path sets it once the binding's routing is known.
 			const rotationTried = new Set<string>();
 			const requestedAccountId = options.accountId ?? this.currentAccountId;
+			this.currentAccountId = requestedAccountId;
 			const requestOptions: OmpStreamOptions = { ...options, accountId: requestedAccountId };
 		const route = resolveSessionRoute(options.sessionId, options.parentSessionId);
 			const dispatch = route.kind === "shadow"
@@ -743,11 +740,11 @@ export class AntigravityRuntime {
 					const attemptReplay = async (): Promise<void> => {
 						for (let attempt = 0; attempt < (this.accountStore?.list().length ?? 1) + 1; attempt++) {
 							try {
-								if (route.kind === "shadow") await this.runShadow(route, model, resolvedContext, this.rotationOptions(options), writer);
-								else await this.runQueued(model, resolvedContext, this.rotationOptions(options), writer);
+								if (route.kind === "shadow") await this.runShadow(route, model, resolvedContext, requestOptions, writer);
+								else await this.runQueued(model, resolvedContext, requestOptions, writer);
 								return;
 							} catch (e) {
-								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options, rotationTried)) continue;
+								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(requestOptions, rotationTried)) continue;
 								throw e;
 							}
 						}
@@ -756,15 +753,15 @@ export class AntigravityRuntime {
 					void attemptReplay().catch((retryError: unknown) => writer.fail(retryError, options.signal?.aborted === true || isAbort(retryError)));
 					return;
 				}
-				if (error instanceof AntigravityAcpError && error.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options, rotationTried)) {
+				if (error instanceof AntigravityAcpError && error.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(requestOptions, rotationTried)) {
 					void (async () => {
 						for (let attempt = 0; attempt < (this.accountStore?.list().length ?? 1) + 1; attempt++) {
 							try {
-								if (route.kind === "shadow") await this.runShadow(route, model, resolvedContext, this.rotationOptions(options), writer);
-								else await this.runQueued(model, resolvedContext, this.rotationOptions(options), writer);
+								if (route.kind === "shadow") await this.runShadow(route, model, resolvedContext, requestOptions, writer);
+								else await this.runQueued(model, resolvedContext, requestOptions, writer);
 								return;
 							} catch (e) {
-								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(options, rotationTried)) continue;
+								if (e instanceof AntigravityAcpError && e.code === "quota" && writer.message.content.length === 0 && this.tryRotateAccount(requestOptions, rotationTried)) continue;
 								throw e;
 							}
 						}
