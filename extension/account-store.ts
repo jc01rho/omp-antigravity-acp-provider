@@ -313,15 +313,23 @@ export class AccountStore {
 			const intended = intendedById.get(f.id);
 			const baseRec = baseById.get(f.id);
 			if (this.deletedIds.has(f.id) && !intended) continue;
-			if (intended && JSON.stringify(intended) !== JSON.stringify(baseRec)) {
-				mergedAccounts.push(intended);
+			if (intended && baseRec && JSON.stringify(intended) !== JSON.stringify(baseRec)) {
+				const mergedRec: Record<string, unknown> = { ...(f as unknown as Record<string, unknown>) };
+				for (const key of ["label", "quotaExhaustedUntil", "lastUsedAt"] as const) {
+					const iv = (intended as unknown as Record<string, unknown>)[key];
+					const bv = (baseRec as unknown as Record<string, unknown>)[key];
+					if (JSON.stringify(iv) !== JSON.stringify(bv)) {
+						if (iv === undefined) delete mergedRec[key];
+						else mergedRec[key] = iv;
+					}
+				}
+				mergedAccounts.push(mergedRec as unknown as AccountRecord);
 			} else {
 				mergedAccounts.push(f);
 			}
 		}
 		for (const a of config.accounts) {
 			if (!freshById.has(a.id) && !baseById.has(a.id) && !this.deletedIds.has(a.id)) mergedAccounts.push(a);
-			else if (!freshById.has(a.id) && baseById.has(a.id) && !this.deletedIds.has(a.id)) mergedAccounts.push(a);
 		}
 		const selector = config.selector !== undefined && config.selector !== fresh.selector ? fresh.selector : (config.selector ?? fresh.selector);
 		const cooldownMs = config.cooldownMs !== undefined && config.cooldownMs !== fresh.cooldownMs ? fresh.cooldownMs : (config.cooldownMs ?? fresh.cooldownMs);
