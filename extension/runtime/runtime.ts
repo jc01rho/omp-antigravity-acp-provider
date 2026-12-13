@@ -668,7 +668,7 @@ export class AntigravityRuntime {
 
 	private tryRotateAccount(options: OmpStreamOptions, tried: Set<string>): boolean {
 		if (!this.accountStore) return false;
-		const current = options.accountId ?? this.currentAccountId;
+		const current = options.accountId;
 		if (!current) return false;
 		this.accountStore.markQuotaExhausted(current);
 		tried.add(current);
@@ -732,10 +732,12 @@ export class AntigravityRuntime {
 			// The fingerprint hint depends on the routed instruction channel, so
 			// each run path sets it once the binding's routing is known.
 			const rotationTried = new Set<string>();
+			const requestedAccountId = options.accountId ?? this.currentAccountId;
+			const requestOptions: OmpStreamOptions = { ...options, accountId: requestedAccountId };
 		const route = resolveSessionRoute(options.sessionId, options.parentSessionId);
 			const dispatch = route.kind === "shadow"
-				? this.runShadow(route, model, resolvedContext, options, writer)
-				: this.runQueued(model, resolvedContext, options, writer);
+				? this.runShadow(route, model, resolvedContext, requestOptions, writer)
+				: this.runQueued(model, resolvedContext, requestOptions, writer);
 			void dispatch.catch((error: unknown) => {
 				if (error instanceof AcpAuthReplay) {
 					const attemptReplay = async (): Promise<void> => {
@@ -778,7 +780,7 @@ export class AntigravityRuntime {
 		return writer;
 	}
 
-	async discoverModels(apiKey: string | undefined, signal?: AbortSignal): Promise<AcpModelInfo[]> {
+	async discoverModels(apiKey: string | undefined, signal?: AbortSignal, accountId?: string): Promise<AcpModelInfo[]> {
 		this.assertActive();
 		const epoch = this.bindingEpoch;
 		if (signal?.aborted) throw abortError();
@@ -787,7 +789,7 @@ export class AntigravityRuntime {
 		this.assertEpoch(epoch);
 		const connection = this.createConnection({
 			cwd: process.cwd(),
-			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest()),
+			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest(accountId)),
 			sharedDaemonCredential: sharedDaemonCredentialFingerprint(apiKey),
 		});
 		try {
@@ -912,6 +914,7 @@ export class AntigravityRuntime {
 		signal?: AbortSignal,
 		onProgress?: (message: string) => void,
 		manualInteraction?: ManualGoogleLoginInteraction,
+		accountId?: string,
 	): Promise<void> {
 		this.assertActive();
 		const epoch = this.bindingEpoch;
@@ -919,7 +922,7 @@ export class AntigravityRuntime {
 		this.assertEpoch(epoch);
 		const useManualOAuth = manualInteraction !== undefined && shouldUseHeadlessOAuth();
 		const relay = useManualOAuth ? new HeadlessOAuthRelay() : undefined;
-		const geminiHome = this.accountGeminiHomeFor(this.selectAccountForRequest());
+		const geminiHome = this.accountGeminiHomeFor(this.selectAccountForRequest(accountId));
 		const loginEnv = relay ? { ...process.env, ...relay.env, ...(geminiHome ? { GEMINI_HOME: geminiHome } : {}) } : (geminiHome ? { ...process.env, GEMINI_HOME: geminiHome } : undefined);
 		const connection = this.createConnection({
 			cwd: process.cwd(),
@@ -982,6 +985,7 @@ export class AntigravityRuntime {
 		apiKey: string,
 		signal?: AbortSignal,
 		onProgress?: (message: string) => void,
+		accountId?: string,
 	): Promise<void> {
 		this.assertActive();
 		const epoch = this.bindingEpoch;
@@ -989,7 +993,7 @@ export class AntigravityRuntime {
 		this.assertEpoch(epoch);
 		const connection = this.createConnection({
 			cwd: process.cwd(),
-			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest()),
+			accountGeminiHome: this.accountGeminiHomeFor(this.selectAccountForRequest(accountId)),
 			sharedDaemonCredential: sharedDaemonCredentialFingerprint(apiKey),
 		});
 		try {
