@@ -276,8 +276,8 @@ export class AccountStore {
 		let lockFd: number | undefined;
 		try {
 			lockFd = fs.openSync(lockPath, "wx");
-		} catch {
-			// Another writer holds the lock; fall through and merge against the latest snapshot below.
+		} catch (error) {
+			throw new Error("Antigravity account registry is locked by another writer", { cause: error });
 		}
 		try { this.saveLocked(config); } finally {
 			if (lockFd !== undefined) { try { fs.closeSync(lockFd); } catch {} try { fs.rmSync(lockPath, { force: true }); } catch {} }

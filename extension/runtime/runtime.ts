@@ -656,8 +656,8 @@ export class AntigravityRuntime {
 
 	private selectAccountForRequest(explicit?: string, tried?: ReadonlySet<string>): string | undefined {
 		if (explicit && !(tried?.has(explicit)) && !(this.accountStore?.isCoolingDown(explicit))) return explicit;
-		if (this.currentAccountId && this.accountStore && !this.accountStore.isCoolingDown(this.currentAccountId)) return this.currentAccountId;
-		const excluded = tried ? [...tried].filter(id => this.accountStore?.isCoolingDown(id)) : [];
+		if (this.currentAccountId && !(tried?.has(this.currentAccountId)) && this.accountStore && !this.accountStore.isCoolingDown(this.currentAccountId)) return this.currentAccountId;
+		const excluded = tried ? [...tried] : [];
 		const next = this.accountStore?.selectAccount(excluded);
 		if (next) return next;
 		if (this.accountStore && this.accountStore.list().length > 0) {
