@@ -141,6 +141,7 @@ export class AccountStore {
 	}
 
 	register(id: string, label?: string): AccountRecord {
+		this.deletedIds.delete(id);
 		if (!isSafeAccountId(id)) throw new Error("Invalid account id: " + id);
 		const parsed = this.parsed();
 		const existing = parsed.accounts.find((account) => account.id === id);
@@ -289,11 +290,15 @@ export class AccountStore {
 		const fresh = this.parsed();
 		const freshById = new Map(fresh.accounts.map(a => [a.id, a] as const));
 		const intendedById = new Map(config.accounts.map(a => [a.id, a] as const));
+		const changedIds = new Set<string>();
+		for (const a of config.accounts) {
+			const f = freshById.get(a.id);
+			if (!f || JSON.stringify(f) !== JSON.stringify(a)) changedIds.add(a.id);
+		}
 		const mergedAccounts: AccountRecord[] = [];
 		for (const f of fresh.accounts) {
-			if (this.deletedIds.has(f.id)) continue;
-			const intended = intendedById.get(f.id);
-			mergedAccounts.push(intended ?? f);
+			if (this.deletedIds.has(f.id) && !intendedById.has(f.id)) continue;
+			mergedAccounts.push(changedIds.has(f.id) ? (intendedById.get(f.id) ?? f) : f);
 		}
 		for (const a of config.accounts) {
 			if (!freshById.has(a.id) && !this.deletedIds.has(a.id)) mergedAccounts.push(a);
