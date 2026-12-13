@@ -457,10 +457,11 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
         ensureAccountHome(store, pendingAccountId);
         deps.setCurrentAccount?.(pendingAccountId);
       }
-      const loginAttempt = await deps.auth.beginFreshGoogleLogin(pendingAccountId, new Set());
-      // Direct Antigravity Google login through the command UI. OMP's /login
-      // runs the same flow and additionally stores the provider marker.
+      let loginAttempt: Awaited<ReturnType<typeof deps.auth.beginFreshGoogleLogin>> | undefined;
       try {
+        loginAttempt = await deps.auth.beginFreshGoogleLogin(pendingAccountId, new Set());
+        // Direct Antigravity Google login through the command UI. OMP's /login
+        // runs the same flow and additionally stores the provider marker.
         const lease = deps.acquireRuntimeForSession ? deps.acquireRuntimeForSession() : { value: deps.getRuntimeForSession(), release: () => {} };
         try {
           await lease.value.provider.auth.oauth.login({
@@ -486,7 +487,7 @@ export function createAntigravityCommandHandler(deps: CommandControllerDeps) {
           if (registered) deps.setCurrentAccount?.(registered.id);
         }
       } catch (error) {
-        deps.auth.cancelFreshGoogleLogin(loginAttempt);
+        if (loginAttempt) deps.auth.cancelFreshGoogleLogin(loginAttempt);
         if (store && pendingAccountId) {
           try { store.remove(pendingAccountId); } catch {}
           try { fs.rmSync(store.homeOf(pendingAccountId), { recursive: true, force: true }); } catch {}
