@@ -286,11 +286,21 @@ export class AccountStore {
 
 	private saveLocked(config: AccountStoreConfig & { accounts: AccountRecord[] }): void {
 		const target = this.configPath;
-		const fresh = this.parsed().accounts;
-		const intended = new Set(config.accounts.map(a => a.id));
-		const freshOnly = fresh.filter(f => !intended.has(f.id) && !this.deletedIds.has(f.id));
-		const mergedAccounts = [...config.accounts, ...freshOnly];
-		config = { ...config, accounts: mergedAccounts };
+		const fresh = this.parsed();
+		const freshById = new Map(fresh.accounts.map(a => [a.id, a] as const));
+		const intendedById = new Map(config.accounts.map(a => [a.id, a] as const));
+		const mergedAccounts: AccountRecord[] = [];
+		for (const f of fresh.accounts) {
+			if (this.deletedIds.has(f.id)) continue;
+			const intended = intendedById.get(f.id);
+			mergedAccounts.push(intended ?? f);
+		}
+		for (const a of config.accounts) {
+			if (!freshById.has(a.id) && !this.deletedIds.has(a.id)) mergedAccounts.push(a);
+		}
+		const selector = config.selector !== undefined && config.selector !== fresh.selector ? fresh.selector : (config.selector ?? fresh.selector);
+		const cooldownMs = config.cooldownMs !== undefined && config.cooldownMs !== fresh.cooldownMs ? fresh.cooldownMs : (config.cooldownMs ?? fresh.cooldownMs);
+		config = { ...config, accounts: mergedAccounts, selector, cooldownMs };
 		fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
 		const temporary = `${target}.${randomUUID()}.tmp`;
 		try {
